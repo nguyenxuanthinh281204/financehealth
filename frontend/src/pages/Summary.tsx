@@ -51,7 +51,7 @@ export default function Summary() {
             <div className="card stat">
               <div className="label">Ngày có thực đơn</div>
               <div className="value">{s.nutrition.plannedDays}</div>
-              {s.nutrition.avgPlannedKcal != null && <div className="hint">TB {num(s.nutrition.avgPlannedKcal)}/{num(s.nutrition.avgTargetKcal)} kcal</div>}
+              {s.nutrition.avgPlannedKcal != null && <div className="hint">TB {num(s.nutrition.avgPlannedKcal)}/{num(s.nutrition.avgTargetKcal)} kcal{s.nutrition.avgExtraKcal ? ` · ăn ngoài ${num(s.nutrition.avgExtraKcal)}` : ''}</div>}
             </div>
             <div className="card stat">
               <div className="label">Đạm trung bình</div>

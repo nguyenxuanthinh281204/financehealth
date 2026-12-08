@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Camera, ChevronRight, Plus, Scale, Settings } from 'lucide-react'
+import { Camera, ChevronRight, Plus, Scale, Settings, Utensils } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
-import { useExpenses, useHabits, useMoments, usePlan, useProfile } from '../lib/queries'
+import { useExpenses, useExtraFoods, useHabits, useMoments, usePlan, useProfile } from '../lib/queries'
+import { ExtraFoodSheet, addMacros } from '../components/extraFoods'
 import { EXPENSE_CATEGORIES, MEALS, isoDate, money, num, prettyDate } from '../lib/format'
 import { Empty, MacroBar, Ring } from '../components/ui'
 import { HabitChecklist } from '../components/habits'
@@ -28,14 +29,18 @@ export default function Today() {
   const today = isoDate()
   const profile = useProfile()
   const plan = usePlan(today)
+  const extra = useExtraFoods(today)
   const expenses = useExpenses(today, today)
   const moments = useMoments(today, today)
   const habits = useHabits()
-  const [sheet, setSheet] = useState<'expense' | 'camera' | 'weight' | null>(null)
+  const [sheet, setSheet] = useState<'expense' | 'camera' | 'weight' | 'extra' | null>(null)
 
   const macros = profile.data?.macros
   const spent = (expenses.data ?? []).reduce((s, e) => s + e.amount, 0)
-  const total = plan.data?.total
+  const extraItems = extra.data?.items ?? []
+  const extraTotal = extraItems.length ? extra.data!.total : undefined
+  // Thực đơn + món ăn ngoài; chỉ có món ăn ngoài thì vẫn tính
+  const total = plan.data ? addMacros(plan.data.total, extraTotal) : extraTotal
   const activeHabits = habits.data?.habits.filter((h) => !h.archived) ?? []
   const habitsDone = activeHabits.filter((h) => h.done).length
   const openForHabit = (kind: HabitKind) =>
@@ -111,6 +116,18 @@ export default function Today() {
             ) : (
               <Link to="/thuc-don" className="btn secondary block" style={{ marginTop: 14 }}>Tạo thực đơn tuần</Link>
             )}
+            {extraItems.length > 0 ? (
+              <button type="button" className="today-extra small" onClick={() => setSheet('extra')} >
+                <span aria-hidden>🍜</span>
+                <span className="grow"><b>Ăn ngoài:</b> {extraItems.map((i) => i.name).join(', ')}</span>
+                <b className="tnum">+{num(extraTotal!.kcal)} kcal</b>
+                <Plus size={16} />
+              </button>
+            ) : (
+              <button className="btn ghost sm" style={{ marginTop: 8 }} onClick={() => setSheet('extra')}>
+                <Utensils size={16} /> Ghi món ăn ngoài thực đơn
+              </button>
+            )}
           </div>
         )}
 
@@ -183,6 +200,7 @@ export default function Today() {
 
       {sheet === 'expense' && <ExpenseSheet onClose={() => setSheet(null)} />}
       {sheet === 'camera' && <CameraSheet onClose={() => setSheet(null)} />}
+      {sheet === 'extra' && <ExtraFoodSheet date={today} onClose={() => setSheet(null)} />}
       {sheet === 'weight' && <WeightSheet onClose={() => setSheet(null)} current={profile.data?.weightKg} />}
     </>
   )

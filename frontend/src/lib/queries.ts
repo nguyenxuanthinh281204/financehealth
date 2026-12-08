@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
-import type { Expense, HabitOverview, Moment, MonthlySummary, DeckCards, NotesBoard, Plan, Profile, StudyQueue, TaskBoard, VocabOverview, WeekMenu, WeightLog } from '../api/types'
+import type { ExtraDay, ExtraRecent, Expense, HabitOverview, Moment, MonthlySummary, DeckCards, NotesBoard, Plan, Profile, StudyQueue, TaskBoard, VocabOverview, WeekMenu, WeightLog } from '../api/types'
 
 export const keys = {
   profile: ['profile'] as const,
   weights: (from: string, to: string) => ['weights', from, to] as const,
   plan: (date: string) => ['plan', date] as const,
   week: (weekStart: string) => ['week', weekStart] as const,
+  extra: (date: string) => ['extra', date] as const,
+  extraRecent: ['extra', 'recent'] as const,
   expenses: (from: string, to: string) => ['expenses', from, to] as const,
   moments: (from: string, to: string) => ['moments', from, to] as const,
   summary: (month: string) => ['summary', month] as const,
@@ -28,6 +30,12 @@ export const usePlan = (date: string) =>
 
 export const useWeekMenu = (weekStart: string) =>
   useQuery({ queryKey: keys.week(weekStart), queryFn: () => api.get<WeekMenu>(`/api/meal-plans/week?date=${weekStart}`) })
+
+export const useExtraFoods = (date: string) =>
+  useQuery({ queryKey: keys.extra(date), queryFn: () => api.get<ExtraDay>(`/api/extra-foods?date=${date}`) })
+
+export const useExtraRecent = (enabled = true) =>
+  useQuery({ queryKey: keys.extraRecent, queryFn: () => api.get<ExtraRecent[]>('/api/extra-foods/recent'), enabled })
 
 export const useExpenses = (from: string, to: string) =>
   useQuery({ queryKey: keys.expenses(from, to), queryFn: () => api.get<Expense[]>(`/api/expenses?from=${from}&to=${to}`) })

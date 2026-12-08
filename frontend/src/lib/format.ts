@@ -1,4 +1,4 @@
-import type { ExpenseCategory, FoodCategory, Meal, ActivityLevel, Goal } from '../api/types'
+import type { ExpenseCategory, FoodCategory, Meal, ExtraMeal, ActivityLevel, Goal } from '../api/types'
 
 const vnd = new Intl.NumberFormat('vi-VN')
 export const money = (n: number | null | undefined) => (n == null ? '—' : `${vnd.format(Math.round(n))}đ`)
@@ -74,6 +74,21 @@ export const MEALS: Record<Meal, { label: string; emoji: string }> = {
   BREAKFAST: { label: 'Bữa sáng', emoji: '🌅' },
   LUNCH: { label: 'Bữa trưa', emoji: '☀️' },
   DINNER: { label: 'Bữa tối', emoji: '🌙' },
+}
+
+export const EXTRA_MEALS: Record<ExtraMeal, { label: string; short: string; emoji: string }> = {
+  BREAKFAST: { label: 'Bữa sáng', short: 'Sáng', emoji: '🌅' },
+  LUNCH: { label: 'Bữa trưa', short: 'Trưa', emoji: '☀️' },
+  DINNER: { label: 'Bữa tối', short: 'Tối', emoji: '🌙' },
+  SNACK: { label: 'Ăn vặt', short: 'Ăn vặt', emoji: '🍪' },
+}
+
+/** Bữa đoán theo giờ hiện tại */
+export function mealByHour(h = new Date().getHours()): ExtraMeal {
+  if (h >= 5 && h < 10) return 'BREAKFAST'
+  if (h >= 10 && h < 14) return 'LUNCH'
+  if (h >= 17 && h < 21) return 'DINNER'
+  return 'SNACK'
 }
 
 export const FOOD_CATEGORIES: Record<FoodCategory, string> = {

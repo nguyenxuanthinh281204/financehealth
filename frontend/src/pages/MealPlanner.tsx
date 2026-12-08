@@ -4,7 +4,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Plus, ShoppingBasket, Sparkles, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Meal, MealView, Plan, PlanItem, ShoppingItem, Staple, WeekMenu } from '../api/types'
-import { useProfile, useWeekMenu } from '../lib/queries'
+import { useExtraFoods, useProfile, useWeekMenu } from '../lib/queries'
+import { ExtraFoodsCard, addMacros } from '../components/extraFoods'
 import { MEALS, WEEKDAYS_SHORT, addDays, isoDate, num, prettyDate, shortDate, weekStartOf } from '../lib/format'
 import { Empty, ErrorText, Loading, MacroBar, Spinner } from '../components/ui'
 import { dailyPortions } from '../lib/portions'
@@ -137,9 +138,12 @@ function DayPlan({ plan, weekStart, staples }: { plan: Plan; weekStart: string; 
       api.post<Plan>(`/api/meal-plans/${plan.date}/meals/${meal}/items`, { foodId }),
     onSuccess,
   })
+  const extra = useExtraFoods(plan.date)
   const busy = update.isPending || remove.isPending || clear.isPending || add.isPending
   const error = update.error ?? remove.error ?? clear.error ?? add.error
-  const t = plan.total, g = plan.target
+  const extraTotal = extra.data?.items.length ? extra.data.total : undefined
+  // Tổng của ngày = thực đơn + món ăn ngoài
+  const t = addMacros(plan.total, extraTotal), g = plan.target
   const diff = Math.round(t.kcal - g.kcal)
   const close = Math.abs(diff) <= g.kcal * 0.05
 
@@ -158,6 +162,11 @@ function DayPlan({ plan, weekStart, staples }: { plan: Plan; weekStart: string; 
           <MacroBar label="Tinh bột" value={t.carbs} target={g.carbs} color="var(--carbs)" />
           <MacroBar label="Béo" value={t.fat} target={g.fat} color="var(--fat)" />
         </div>
+        {extraTotal && (
+          <div className="small muted" style={{ marginTop: 10 }}>
+            Gồm thực đơn {num(plan.total.kcal)} kcal + ăn ngoài {num(extraTotal.kcal)} kcal ({extra.data!.items.length} món)
+          </div>
+        )}
       </div>
 
       <div className="grid grid-md-3" style={{ marginTop: 12 }}>
@@ -170,6 +179,7 @@ function DayPlan({ plan, weekStart, staples }: { plan: Plan; weekStart: string; 
         ))}
       </div>
       <ErrorText error={error} />
+      <ExtraFoodsCard date={plan.date} />
       <p className="small muted" style={{ margin: '12px 4px' }}>
         Khối lượng tính sau khi luộc chín. Đồ luộc ít béo nên phần calo béo còn thiếu được bù bằng cơm, bánh mì.
         Sửa số gram rồi chạm ra ngoài để tính lại. Bấm ✕ để bỏ món, “Thêm món” để thêm nguyên liệu vào bữa.

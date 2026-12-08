@@ -7,6 +7,8 @@ import com.financehealth.finance.Expense;
 import com.financehealth.finance.ExpenseRepository;
 import com.financehealth.habit.HabitDtos;
 import com.financehealth.habit.HabitService;
+import com.financehealth.meal.ExtraFood;
+import com.financehealth.meal.ExtraFoodRepository;
 import com.financehealth.meal.MealPlan;
 import com.financehealth.meal.MealPlanItem;
 import com.financehealth.meal.MealPlanRepository;
@@ -39,7 +41,7 @@ public class SummaryService {
                          BigDecimal target, List<WeightPoint> points) {}
 
     public record Nutrition(int plannedDays, Integer avgPlannedKcal, Integer avgTargetKcal,
-                            Integer avgProtein, Integer avgTargetProtein) {}
+                            Integer avgProtein, Integer avgTargetProtein, Integer avgExtraKcal) {}
 
     public record Moments(long count, List<String> previewUrls) {}
 
@@ -53,10 +55,11 @@ public class SummaryService {
     private final MomentRepository moments;
     private final StorageService storage;
     private final HabitService habits;
+    private final ExtraFoodRepository extras;
 
     public SummaryService(ExpenseRepository expenses, WeightLogRepository weights, BodyProfileRepository profiles,
                           MealPlanRepository plans, MomentRepository moments, StorageService storage,
-                          HabitService habits) {
+                          HabitService habits, ExtraFoodRepository extras) {
         this.expenses = expenses;
         this.weights = weights;
         this.profiles = profiles;
@@ -64,6 +67,7 @@ public class SummaryService {
         this.moments = moments;
         this.storage = storage;
         this.habits = habits;
+        this.extras = extras;
     }
 
     @Transactional(readOnly = true)
@@ -131,7 +135,7 @@ public class SummaryService {
 
     private Nutrition nutrition(long userId, LocalDate from, LocalDate to) {
         List<MealPlan> list = plans.findByUserIdAndPlanDateBetween(userId, from, to);
-        if (list.isEmpty()) return new Nutrition(0, null, null, null, null);
+        if (list.isEmpty()) return new Nutrition(0, null, null, null, null, null);
         double kcal = 0, targetKcal = 0, protein = 0, targetProtein = 0;
         for (MealPlan p : list) {
             for (MealPlanItem i : p.getItems()) {
@@ -141,9 +145,18 @@ public class SummaryService {
             targetKcal += p.getTargetKcal().doubleValue();
             targetProtein += p.getTargetProtein().doubleValue();
         }
+        // Món ăn ngoài thực đơn cộng vào các ngày có thực đơn
+        Set<LocalDate> planDays = list.stream().map(MealPlan::getPlanDate).collect(Collectors.toSet());
+        double extraKcal = 0;
+        for (ExtraFood f : extras.findByUserIdAndEatenOnBetween(userId, from, to)) {
+            if (!planDays.contains(f.getEatenOn())) continue;
+            if (f.getKcal() != null) extraKcal += f.getKcal().doubleValue();
+            if (f.getProtein() != null) protein += f.getProtein().doubleValue();
+        }
+        kcal += extraKcal;
         int n = list.size();
         return new Nutrition(n, (int) Math.round(kcal / n), (int) Math.round(targetKcal / n),
-                (int) Math.round(protein / n), (int) Math.round(targetProtein / n));
+                (int) Math.round(protein / n), (int) Math.round(targetProtein / n), (int) Math.round(extraKcal / n));
     }
 
     private Moments moments(long userId, LocalDate from, LocalDate to) {

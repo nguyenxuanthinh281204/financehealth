@@ -47,6 +47,19 @@ export interface WeekMenu {
   ingredients: string[]; staples: Staple[]; days: Plan[]; shopping: ShoppingItem[]
 }
 
+export type ExtraMeal = Meal | 'SNACK'
+/** Món ăn ngoài thực đơn; dinh dưỡng bỏ trống thì không có trong JSON */
+export interface ExtraFood {
+  id: number; date: string; meal: ExtraMeal; name: string
+  kcal?: number; protein?: number; carbs?: number; fat?: number
+}
+export interface ExtraDay { date: string; total: MacroTotals; items: ExtraFood[] }
+export type ExtraRecent = Omit<ExtraFood, 'id' | 'date'>
+export interface ExtraFoodInput {
+  date: string; meal: ExtraMeal; name: string
+  kcal?: number; protein?: number; carbs?: number; fat?: number
+}
+
 export interface LineItem { name: string; quantity: number | null; price: number | null }
 export interface Expense {
   id: number; spentOn: string; amount: number; category: ExpenseCategory
@@ -88,7 +101,7 @@ export interface MonthlySummary {
     start: number | null; end: number | null; change: number | null; min: number | null; max: number | null
     target: number | null; points: { date: string; weightKg: number }[]
   }
-  nutrition: { plannedDays: number; avgPlannedKcal: number | null; avgTargetKcal: number | null; avgProtein: number | null; avgTargetProtein: number | null }
+  nutrition: { plannedDays: number; avgPlannedKcal: number | null; avgTargetKcal: number | null; avgProtein: number | null; avgTargetProtein: number | null; avgExtraKcal?: number }
   moments: { count: number; previewUrls: string[] }
   habits: {
     percent: number | null

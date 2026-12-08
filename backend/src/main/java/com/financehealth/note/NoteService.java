@@ -4,6 +4,10 @@ import com.financehealth.common.ApiException;
 import com.financehealth.note.NoteDtos.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -17,19 +21,29 @@ public class NoteService {
             "darkblue", "purple", "pink", "brown", "gray");
     static final Duration TRASH_TTL = Duration.ofDays(7);
     static final int MAX_LABELS = 50;
+    static final int MAX_IMAGES = 20;
+    static final long MAX_IMAGE_BYTES = 10L * 1024 * 1024;
+    static final Map<String, String> IMAGE_TYPES = Map.of(
+            "image/jpeg", ".jpg", "image/png", ".png", "image/webp", ".webp", "image/gif", ".gif");
 
     private final NoteRepository notes;
     private final NoteLabelRepository labels;
+    private final NoteImageRepository images;
+    private final NoteImageStore store;
 
-    public NoteService(NoteRepository notes, NoteLabelRepository labels) {
+    public NoteService(NoteRepository notes, NoteLabelRepository labels, NoteImageRepository images, NoteImageStore store) {
         this.notes = notes;
         this.labels = labels;
+        this.images = images;
+        this.store = store;
     }
 
-    /** Lấy tất cả; đồng thời xóa hẳn ghi chú nằm trong thùng rác quá 7 ngày. */
+    /** Lấy tất cả; đồng thời xóa hẳn ghi chú (kèm file ảnh) nằm trong thùng rác quá 7 ngày. */
     @Transactional
     public NotesBoard board(long userId) {
-        notes.purgeTrashed(userId, Instant.now().minus(TRASH_TTL));
+        Instant before = Instant.now().minus(TRASH_TTL);
+        store.deleteAfterCommit(images.keysOfTrashedBefore(userId, before));
+        notes.purgeTrashed(userId, before);
         return snapshot(userId);
     }
 
@@ -44,12 +58,13 @@ public class NoteService {
         note.setArchived(Boolean.TRUE.equals(req.archived()));
         // Ghi chú lưu trữ không ghim được (giống Keep)
         note.setPinned(Boolean.TRUE.equals(req.pinned()) && !note.isArchived());
-        if (isEmpty(note) && (req.labelIds() == null || req.labelIds().isEmpty())) {
+        boolean withImages = Boolean.TRUE.equals(req.withImages());
+        if (isEmpty(note) && !withImages && (req.labelIds() == null || req.labelIds().isEmpty())) {
             throw ApiException.badRequest("Ghi chú trống");
         }
         notes.saveAndFlush(note);
         if (req.labelIds() != null) setLabels(userId, note, req.labelIds());
-        return view(note, notes.labelIdsOf(note.getId()));
+        return view(note);
     }
 
     @Transactional
@@ -77,7 +92,7 @@ public class NoteService {
         // "Đã chỉnh sửa lúc..." chỉ tính khi đổi nội dung, không tính ghim/màu/lưu trữ
         if (req.title() != null || req.body() != null || req.checklist() != null || req.items() != null) note.touch();
         notes.flush();
-        return view(note, notes.labelIdsOf(note.getId()));
+        return view(note);
     }
 
     /** Tạo bản sao (Keep: "Tạo bản sao"), đặt ngay trên bản gốc ở đầu danh sách. */
@@ -93,9 +108,55 @@ public class NoteService {
         note.setColor(src.getColor());
         note.setArchived(src.isArchived());
         notes.saveAndFlush(note);
-        List<Long> labelIds = notes.labelIdsOf(src.getId());
-        labelIds.forEach(l -> notes.addLabel(note.getId(), l));
-        return view(note, labelIds);
+        notes.labelIdsOf(src.getId()).forEach(l -> notes.addLabel(note.getId(), l));
+        // Bản sao có file ảnh riêng, xóa bản này không làm mất ảnh của bản kia
+        for (NoteImage img : images.findByNoteIdOrderByPositionAscIdAsc(src.getId())) {
+            String key = store.newKey(userId, extOf(img.getStorageKey()));
+            store.copy(img.getStorageKey(), key);
+            images.save(new NoteImage(note.getId(), userId, key, img.getContentType(), img.getSizeBytes(),
+                    img.getWidth(), img.getHeight(), img.getPosition()));
+        }
+        images.flush();
+        return view(note);
+    }
+
+    /** Thêm một ảnh vào ghi chú (dán, chọn file, kéo thả); trả về ghi chú đã cập nhật. */
+    @Transactional
+    public NoteView addImage(long userId, long id, MultipartFile file, Integer width, Integer height) {
+        Note note = find(userId, id);
+        if (note.isTrashed()) throw ApiException.badRequest("Không sửa được ghi chú trong thùng rác");
+        if (images.countByNoteId(id) >= MAX_IMAGES) throw ApiException.badRequest("Mỗi ghi chú tối đa " + MAX_IMAGES + " ảnh");
+        String type = baseType(file.getContentType());
+        String ext = IMAGE_TYPES.get(type);
+        if (ext == null) throw ApiException.badRequest("Chỉ nhận ảnh JPG, PNG, WEBP hoặc GIF");
+        if (file.isEmpty()) throw ApiException.badRequest("Ảnh trống");
+        if (file.getSize() > MAX_IMAGE_BYTES) throw ApiException.badRequest("Ảnh tối đa 10 MB");
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        String key = store.newKey(userId, ext);
+        store.put(key, bytes, type);
+        images.saveAndFlush(new NoteImage(id, userId, key, type, bytes.length, dimension(width), dimension(height),
+                images.maxPosition(id) + 1));
+        note.touch();
+        notes.flush();
+        return view(note);
+    }
+
+    @Transactional
+    public NoteView deleteImage(long userId, long id, long imageId) {
+        Note note = find(userId, id);
+        if (note.isTrashed()) throw ApiException.badRequest("Không sửa được ghi chú trong thùng rác");
+        NoteImage img = images.findByIdAndNoteIdAndUserId(imageId, id, userId).orElseThrow(() -> ApiException.notFound("ảnh"));
+        images.delete(img);
+        images.flush();
+        store.deleteAfterCommit(List.of(img.getStorageKey()));
+        note.touch();
+        notes.flush();
+        return view(note);
     }
 
     /** Xóa vĩnh viễn; chỉ áp dụng cho ghi chú đã ở thùng rác. */
@@ -103,11 +164,13 @@ public class NoteService {
     public void delete(long userId, long id) {
         Note note = find(userId, id);
         if (!note.isTrashed()) throw ApiException.badRequest("Chuyển ghi chú vào thùng rác trước");
+        store.deleteAfterCommit(images.keysOfNote(note.getId()));
         notes.delete(note);
     }
 
     @Transactional
     public NotesBoard emptyTrash(long userId) {
+        store.deleteAfterCommit(images.keysOfTrashed(userId));
         notes.emptyTrash(userId);
         return snapshot(userId);
     }
@@ -155,15 +218,46 @@ public class NoteService {
         links.values().forEach(Collections::sort);
         List<LabelView> labelViews = labels.findByUserIdOrderByNameAsc(userId).stream()
                 .map(l -> new LabelView(l.getId(), l.getName())).toList();
+        // Ảnh của mọi ghi chú lấy bằng một truy vấn, tránh N+1
+        Map<Long, List<ImageView>> imagesByNote = new HashMap<>();
+        for (NoteImage img : images.findByUserIdOrderByNoteIdAscPositionAscIdAsc(userId)) {
+            imagesByNote.computeIfAbsent(img.getNoteId(), k -> new ArrayList<>()).add(imageView(img));
+        }
         List<NoteView> noteViews = notes.findByUserIdOrderByPositionAscIdDesc(userId).stream()
-                .map(n -> view(n, links.getOrDefault(n.getId(), List.of()))).toList();
+                .map(n -> view(n, links.getOrDefault(n.getId(), List.of()), imagesByNote.getOrDefault(n.getId(), List.of())))
+                .toList();
         return new NotesBoard(labelViews, noteViews);
     }
 
-    private static NoteView view(Note n, List<Long> labelIds) {
+    private NoteView view(Note n) {
+        List<ImageView> imgs = images.findByNoteIdOrderByPositionAscIdAsc(n.getId()).stream().map(this::imageView).toList();
+        return view(n, notes.labelIdsOf(n.getId()), imgs);
+    }
+
+    private ImageView imageView(NoteImage img) {
+        return new ImageView(img.getId(), store.url(img.getStorageKey()), img.getWidth(), img.getHeight());
+    }
+
+    private static NoteView view(Note n, List<Long> labelIds, List<ImageView> imgs) {
         List<ItemDto> items = n.getItems().stream().map(i -> new ItemDto(i.id(), i.text(), i.checked())).toList();
         return new NoteView(n.getId(), n.getTitle(), n.getBody(), n.isChecklist(), items, n.getColor(), n.isPinned(),
-                n.isArchived(), n.getTrashedAt(), n.getPosition(), labelIds, n.getCreatedAt(), n.getUpdatedAt());
+                n.isArchived(), n.getTrashedAt(), n.getPosition(), labelIds, imgs, n.getCreatedAt(), n.getUpdatedAt());
+    }
+
+    /** Kích thước do máy khách gửi chỉ dùng để giữ chỗ hiển thị; giá trị lạ thì bỏ. */
+    private static Integer dimension(Integer v) {
+        return v == null || v < 1 || v > 20000 ? null : v;
+    }
+
+    private static String extOf(String key) {
+        int dot = key.lastIndexOf('.');
+        return dot >= 0 ? key.substring(dot) : "";
+    }
+
+    private static String baseType(String contentType) {
+        if (contentType == null) return "";
+        int semi = contentType.indexOf(';');
+        return (semi >= 0 ? contentType.substring(0, semi) : contentType).trim().toLowerCase();
     }
 
     private Note find(long userId, long id) {

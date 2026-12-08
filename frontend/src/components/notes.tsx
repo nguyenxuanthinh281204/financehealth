@@ -5,14 +5,17 @@ import {
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Copy, ListChecks, Palette, Pin, Plus, RotateCcw, Tag, Trash2, X,
+  Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Copy, ImagePlus, ListChecks, Palette, Pin, Plus, RotateCcw, Tag, Trash2, X,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { Note, NoteColor, NoteInput, NoteItem, NoteLabel, NotesBoard } from '../api/types'
+import type { Note, NoteColor, NoteImage, NoteInput, NoteItem, NoteLabel, NotesBoard } from '../api/types'
 import { isoDate } from '../lib/format'
 import { keys, useNotes } from '../lib/queries'
 import { ErrorText } from './ui'
 import { Toast } from './tasks'
+import {
+  ImageViewer, MAX_IMAGES, NoteImages, estimateImages, uploadImages, useDropImages, useNoteImageUpload, usePasteImages, usePending,
+} from './noteImages'
 
 /* ---------- Dữ liệu ---------- */
 
@@ -130,6 +133,7 @@ function editedLabel(iso: string) {
 /** Ước lượng chiều cao thẻ để chia cột đều mà không cần đo DOM. */
 function estimate(n: Note) {
   let h = 36
+  if (n.images?.length) h += estimateImages(n.images) + 10
   if (n.title) h += 24 * Math.min(3, Math.ceil(n.title.length / 22))
   if (n.checklist) {
     const open = n.items.filter((i) => !i.checked).length
@@ -191,7 +195,7 @@ export function NoteCard({ note, labels, onOpen, onToast }: {
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn() }
 
   return (
-    <article className={`note-card note-c-${note.color}${note.pinned ? ' pinned' : ''}`} tabIndex={0}
+    <article className={`note-card note-c-${note.color}${note.pinned ? ' pinned' : ''}${note.images?.length ? ' has-images' : ''}`} tabIndex={0}
       aria-label={note.title || 'Ghi chú'} onClick={() => onOpen(note)}
       onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(note) }}>
       {!trashed && (
@@ -200,6 +204,7 @@ export function NoteCard({ note, labels, onOpen, onToast }: {
           <Pin size={16} fill={note.pinned ? 'currentColor' : 'none'} />
         </button>
       )}
+      <NoteImages images={note.images ?? []} variant="card" max={6} />
       {note.title && <h3 className="note-card-title">{note.title}</h3>}
       {note.checklist ? (
         <div className="note-card-items">
@@ -216,7 +221,7 @@ export function NoteCard({ note, labels, onOpen, onToast }: {
       ) : note.body ? (
         <div className="note-card-body">{note.body}</div>
       ) : null}
-      {isBlank(note) && <div className="note-card-body muted">Ghi chú trống</div>}
+      {isBlank(note) && !note.images?.length && <div className="note-card-body muted">Ghi chú trống</div>}
       {note.labelIds.length > 0 && (
         <div className="note-labels">
           {note.labelIds.slice(0, 3).map((id) => <span key={id} className="note-label">{labels.find((l) => l.id === id)?.name}</span>)}
@@ -432,12 +437,13 @@ function ChecklistEditor({ items, onChange, readOnly, autoFocus }: {
   )
 }
 
-function NoteFields({ draft, change, labels, readOnly, autoFocus, pin }: {
+function NoteFields({ draft, change, labels, readOnly, autoFocus, pin, images }: {
   draft: Draft; change: (p: Partial<Draft>, now?: boolean) => void; labels: NoteLabel[]
-  readOnly?: boolean; autoFocus?: boolean; pin?: ReactNode
+  readOnly?: boolean; autoFocus?: boolean; pin?: ReactNode; images?: ReactNode
 }) {
   return (
     <>
+      {images}
       <div className="note-title-row">
         <AutoText className="note-title-input" value={draft.title} placeholder="Tiêu đề" maxLength={200} readOnly={readOnly}
           onChange={(v) => change({ title: v.replace(/\n/g, ' ') })} />
@@ -538,10 +544,12 @@ function LabelPicker({ labels, selected, onToggle, onCreate, busy }: {
   )
 }
 
-function NoteToolbar({ draft, change, labels, up, children }: {
-  draft: Draft; change: (p: Partial<Draft>, now?: boolean) => void; labels: NoteLabel[]; up?: boolean; children?: ReactNode
+function NoteToolbar({ draft, change, labels, up, onAddImages, children }: {
+  draft: Draft; change: (p: Partial<Draft>, now?: boolean) => void; labels: NoteLabel[]; up?: boolean
+  onAddImages?: (files: File[]) => void; children?: ReactNode
 }) {
   const action = useNoteAction()
+  const fileRef = useRef<HTMLInputElement>(null)
   const createLabel = async (name: string) => {
     const board = await action.mutateAsync({ method: 'post', path: '/api/note-labels', body: { name } }) as NotesBoard
     const created = board.labels.find((l) => fold(l.name) === fold(name))
@@ -568,6 +576,20 @@ function NoteToolbar({ draft, change, labels, up, children }: {
         onClick={() => change(convert(draft), true)}>
         <ListChecks size={18} />
       </button>
+      {onAddImages && (
+        <>
+          <button type="button" className="note-act" aria-label="Thêm ảnh" title="Thêm ảnh (hoặc dán Ctrl+V, kéo thả)"
+            onClick={() => fileRef.current?.click()}>
+            <ImagePlus size={18} />
+          </button>
+          <input ref={fileRef} type="file" accept="image/*" multiple hidden
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length) onAddImages(files)
+            }} />
+        </>
+      )}
       {children}
     </div>
   )
@@ -576,6 +598,11 @@ function NoteToolbar({ draft, change, labels, up, children }: {
 /** Thanh "Ghi chú..." ở đầu trang: bấm vào thì mở rộng, bấm ra ngoài hoặc Đóng thì lưu. */
 export function NoteComposer({ labels, labelId, autoOpen }: { labels: NoteLabel[]; labelId?: number; autoOpen?: boolean }) {
   const action = useNoteAction()
+  const qc = useQueryClient()
+  const { pending, add, remove, clear } = usePending()
+  const pendingRef = useRef(pending)
+  pendingRef.current = pending
+  const [imgError, setImgError] = useState<Error | null>(null)
   const [open, setOpen] = useState(!!autoOpen)
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(labelId))
   const draftRef = useRef(draft)
@@ -586,15 +613,33 @@ export function NoteComposer({ labels, labelId, autoOpen }: { labels: NoteLabel[
     setDraft(draftRef.current)
     setOpen(true)
   }
+  const addImages = (files: File[]) => {
+    const room = MAX_IMAGES - pendingRef.current.length
+    setImgError(room < files.length ? new Error(`Mỗi ghi chú tối đa ${MAX_IMAGES} ảnh`) : null)
+    if (room > 0) add(files.slice(0, room))
+    setOpen(true)
+  }
   const close = useCallback(() => {
     const d = draftRef.current
-    if (!isBlank(d)) {
-      action.mutate({ method: 'post', path: '/api/notes', body: { ...d, items: d.items.filter((i) => i.text.trim()) } })
+    const files = pendingRef.current.map((p) => p.file)
+    if (!isBlank(d) || files.length) {
+      // Có ảnh: tạo ghi chú trước rồi tải ảnh lên (ảnh hiện dần trên thẻ)
+      action.mutateAsync({
+        method: 'post', path: '/api/notes',
+        body: { ...d, items: d.items.filter((i) => i.text.trim()), withImages: files.length > 0 },
+      }).then((res) => {
+        if (files.length && res && 'id' in res) {
+          return uploadImages(qc, res.id, files).then((err) => { if (err) setImgError(err) })
+        }
+      }).catch(() => { /* lỗi đã hiện qua action.error */ })
     }
     draftRef.current = emptyDraft(labelId)
     setDraft(draftRef.current)
+    clear()
     setOpen(false)
-  }, [action, labelId])
+  }, [action, labelId, qc, clear])
+  usePasteImages(open, addImages)
+  const drop = useDropImages(addImages)
   useEffect(() => {
     if (!open) return
     const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) close() }
@@ -604,24 +649,36 @@ export function NoteComposer({ labels, labelId, autoOpen }: { labels: NoteLabel[
 
   if (!open) {
     return (
-      <div className="note-composer collapsed">
+      <div className={`note-composer collapsed${drop.over ? ' drop-on' : ''}`} {...drop.props}>
         <button type="button" className="grow note-composer-open" onClick={() => start(false)}>Ghi chú...</button>
         <button type="button" className="note-act" aria-label="Tạo danh sách" title="Tạo danh sách" onClick={() => start(true)}>
           <ListChecks size={20} />
         </button>
+        <label className="note-act" aria-label="Ghi chú có ảnh" title="Ghi chú có ảnh">
+          <ImagePlus size={20} />
+          <input type="file" accept="image/*" multiple hidden
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length) { draftRef.current = emptyDraft(labelId); setDraft(draftRef.current); addImages(files) }
+            }} />
+        </label>
+        {imgError && <div className="note-composer-error"><ErrorText error={imgError} /></div>}
       </div>
     )
   }
   return (
-    <div ref={ref} className={`note-composer note-c-${draft.color}`}
+    <div ref={ref} className={`note-composer note-c-${draft.color}${drop.over ? ' drop-on' : ''}`} {...drop.props}
       onKeyDown={(e) => { if (e.key === 'Escape') close() }}>
       <NoteFields draft={draft} change={change} labels={labels} autoFocus
+        images={<NoteImages images={[]} pending={pending} uploading={false} variant="editor" onRemovePending={(p) => remove(p.file)} />}
         pin={<PinButton pinned={draft.pinned} onClick={() => change({ pinned: !draft.pinned })} />} />
-      <NoteToolbar draft={draft} change={change} labels={labels}>
+      <NoteToolbar draft={draft} change={change} labels={labels} onAddImages={addImages}>
         <div className="grow" />
         <button type="button" className="btn ghost sm" onClick={close}>Đóng</button>
       </NoteToolbar>
       <ErrorText error={action.error} />
+      <ErrorText error={imgError} />
     </div>
   )
 }
@@ -637,6 +694,11 @@ export function NoteModal({ note, labels, onClose, onToast }: {
   const timer = useRef<number>(undefined)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const trashed = !!note.trashedAt
+  const images = note.images ?? []
+  const img = useNoteImageUpload(note.id, images.length)
+  const [viewing, setViewing] = useState<NoteImage | null>(null)
+  usePasteImages(!trashed, img.upload)
+  const drop = useDropImages((files) => { if (!trashed) img.upload(files) })
 
   const save = useCallback(() => {
     window.clearTimeout(timer.current)
@@ -674,15 +736,19 @@ export function NoteModal({ note, labels, onClose, onToast }: {
 
   return (
     <div className="overlay" onClick={close}>
-      <div className={`note-modal note-c-${draft.color}`} role="dialog" aria-modal="true" aria-label={draft.title || 'Ghi chú'}
-        onClick={(e) => e.stopPropagation()}>
+      <div className={`note-modal note-c-${draft.color}${drop.over && !trashed ? ' drop-on' : ''}`} role="dialog" aria-modal="true"
+        aria-label={draft.title || 'Ghi chú'} onClick={(e) => e.stopPropagation()} {...drop.props}>
         <div className="note-modal-scroll">
           {trashed && <div className="small muted" style={{ marginBottom: 8 }}>Không sửa được ghi chú trong thùng rác.</div>}
           <NoteFields draft={draft} change={change} labels={labels} readOnly={trashed}
+            images={<NoteImages images={images} pending={img.pending} variant="editor" onOpen={setViewing}
+              onRemove={trashed ? undefined : img.removeImage} />}
             pin={!trashed && <PinButton pinned={draft.pinned} onClick={() => change({ pinned: !draft.pinned, archived: draft.pinned ? draft.archived : false }, true)} />} />
           <div className="note-edited">{editedLabel(note.updatedAt)}</div>
         </div>
         <ErrorText error={action.error} />
+        <ErrorText error={img.error} />
+        {viewing && <ImageViewer image={viewing} onClose={() => setViewing(null)} />}
         {trashed ? (
           <div className="note-toolbar">
             <button type="button" className="btn ghost sm" onClick={() => { patchNow({ trashed: false }); onClose() }}>
@@ -703,7 +769,7 @@ export function NoteModal({ note, labels, onClose, onToast }: {
             <button type="button" className="btn ghost sm" onClick={onClose}>Đóng</button>
           </div>
         ) : (
-          <NoteToolbar draft={draft} change={change} labels={labels} up>
+          <NoteToolbar draft={draft} change={change} labels={labels} up onAddImages={img.upload}>
             <button type="button" className="note-act" aria-label={draft.archived ? 'Bỏ lưu trữ' : 'Lưu trữ'} title={draft.archived ? 'Bỏ lưu trữ' : 'Lưu trữ'}
               onClick={() => {
                 const was = { archived: draft.archived, pinned: draft.pinned }

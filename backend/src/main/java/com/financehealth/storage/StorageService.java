@@ -11,4 +11,7 @@ public interface StorageService {
     String signedUrl(String key);
 
     void delete(String key);
+
+    /** Sao chép file sang khóa mới (dùng khi tạo bản sao ghi chú có ảnh). */
+    void copy(String fromKey, String toKey);
 }

@@ -57,6 +57,17 @@ public class LocalStorageService implements StorageService {
         }
     }
 
+    @Override
+    public void copy(String fromKey, String toKey) {
+        try {
+            Path target = resolve(toKey);
+            Files.createDirectories(target.getParent());
+            Files.copy(resolve(fromKey), target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     public boolean verify(String key, long exp, String sig) {
         if (Instant.now().getEpochSecond() > exp) return false;
         return MessageDigest.isEqual(sign(key, exp).getBytes(StandardCharsets.UTF_8), sig.getBytes(StandardCharsets.UTF_8));

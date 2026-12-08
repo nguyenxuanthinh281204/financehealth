@@ -4,7 +4,9 @@ import com.financehealth.common.CurrentUser;
 import com.financehealth.note.NoteDtos.*;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api")
@@ -34,6 +36,18 @@ public class NoteController {
     @PostMapping("/notes/{id}/copy")
     public NoteView copy(@PathVariable long id) {
         return service.copy(CurrentUser.id(), id);
+    }
+
+    @PostMapping(value = "/notes/{id}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public NoteView addImage(@PathVariable long id, @RequestParam("file") MultipartFile file,
+                             @RequestParam(required = false) Integer width,
+                             @RequestParam(required = false) Integer height) {
+        return service.addImage(CurrentUser.id(), id, file, width, height);
+    }
+
+    @DeleteMapping("/notes/{id}/images/{imageId}")
+    public NoteView deleteImage(@PathVariable long id, @PathVariable long imageId) {
+        return service.deleteImage(CurrentUser.id(), id, imageId);
     }
 
     /** Xóa vĩnh viễn một ghi chú trong thùng rác. */

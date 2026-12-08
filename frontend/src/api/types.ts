@@ -124,11 +124,13 @@ export type NoteColor =
   | 'default' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'darkblue' | 'purple' | 'pink' | 'brown' | 'gray'
 export interface NoteItem { id: string; text: string; checked: boolean }
 export interface NoteLabel { id: number; name: string }
+/** url là link có thời hạn (60 phút); width/height có thể thiếu với ảnh cũ */
+export interface NoteImage { id: number; url: string; width?: number; height?: number }
 /** Trường null không có trong JSON (trashedAt) */
 export interface Note {
   id: number; title: string; body: string; checklist: boolean; items: NoteItem[]; color: NoteColor
   pinned: boolean; archived: boolean; trashedAt?: string; position: number; labelIds: number[]
-  createdAt: string; updatedAt: string
+  images: NoteImage[]; createdAt: string; updatedAt: string
 }
 export interface NotesBoard { labels: NoteLabel[]; notes: Note[] }
 export interface NoteInput {
